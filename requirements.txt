@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+streamlit
+supabase
+groq
+python-dotenv
+pypdf
+python-multipart
+psycopg[binary]
