@@ -56,3 +56,49 @@ def create_chatbot(
             status_code=400,
             detail="Could not create chatbot"
         )
+@router.get("/chatbots")
+def get_my_chatbots(
+    organization_id: str,
+    current_user=Depends(get_current_user),
+    supabase=Depends(get_authenticated_database)
+):
+    try:
+        user_id = str(current_user["user"].id)
+
+        # Verify organization membership
+        membership = (
+            supabase.table("organization_members")
+            .select("id")
+            .eq("organization_id", organization_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+
+        if not membership.data:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to this organization"
+            )
+
+        # Fetch chatbots belonging to this organization
+        response = (
+            supabase.table("chatbots")
+            .select("*")
+            .eq("organization_id", organization_id)
+            .execute()
+        )
+
+        return {
+            "chatbots": response.data
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print("CHATBOT FETCH ERROR:", repr(error))
+
+        raise HTTPException(
+            status_code=400,
+            detail="Could not retrieve chatbots"
+        )
