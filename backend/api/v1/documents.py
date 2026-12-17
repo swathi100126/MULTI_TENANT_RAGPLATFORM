@@ -1,8 +1,12 @@
 import uuid
 
 from fastapi import (
-    APIRouter, UploadFile, File, Form,
-    Depends, HTTPException
+    APIRouter,
+    UploadFile,
+    File,
+    Form,
+    Depends,
+    HTTPException
 )
 
 from backend.dependencies import (
@@ -13,10 +17,15 @@ from backend.dependencies import (
 from rag.ingestion import ingest_pdf
 from database.vector_store import store_document_chunks
 
+
 router = APIRouter()
 
 BUCKET_NAME = "organization-documnets"
 
+
+# ==========================================
+# 1. UPLOAD AND PROCESS PDF
+# ==========================================
 
 @router.post("/documents/upload")
 async def upload_document(
@@ -26,11 +35,12 @@ async def upload_document(
     current_user=Depends(get_current_user),
     supabase=Depends(get_authenticated_database)
 ):
+
     document_id = str(uuid.uuid4())
-    storage_path = None
 
     try:
-        # 1. Validate PDF
+
+        # Validate PDF
         if not file.filename.lower().endswith(".pdf"):
             raise HTTPException(
                 status_code=400,
@@ -45,7 +55,7 @@ async def upload_document(
                 detail="Uploaded file is empty"
             )
 
-        # 2. Verify organisation membership
+        # Verify organization membership
         user_id = str(current_user["user"].id)
 
         membership = (
@@ -62,7 +72,7 @@ async def upload_document(
                 detail="You do not belong to this organization"
             )
 
-        # 3. Verify chatbot belongs to organisation
+        # Verify chatbot belongs to organization
         chatbot = (
             supabase.table("chatbots")
             .select("id")
@@ -77,7 +87,7 @@ async def upload_document(
                 detail="Chatbot not found in this organization"
             )
 
-        # 4. Upload PDF to private Storage
+        # Upload PDF to private Storage
         storage_path = (
             f"{organization_id}/{chatbot_id}/{document_id}.pdf"
         )
@@ -91,7 +101,7 @@ async def upload_document(
             }
         )
 
-        # 5. Save document information
+        # Save document information
         supabase.table("documents").insert({
             "id": document_id,
             "organization_id": organization_id,
@@ -101,10 +111,10 @@ async def upload_document(
             "status": "processing"
         }).execute()
 
-        # 6. Extract text and generate embeddings
+        # Extract text and generate embeddings
         result = ingest_pdf(file_content)
 
-        # 7. Save chunks and embeddings
+        # Save chunks and embeddings
         saved_chunks = store_document_chunks(
             supabase=supabase,
             organization_id=organization_id,
@@ -114,7 +124,7 @@ async def upload_document(
             embeddings=result["embeddings"]
         )
 
-        # 8. Mark document as completed
+        # Mark document as completed
         supabase.table("documents").update({
             "status": "completed"
         }).eq("id", document_id).execute()
@@ -130,10 +140,88 @@ async def upload_document(
     except HTTPException:
         raise
 
-    except Exception as error:
-        print("DOCUMENT UPLOAD ERROR:", repr(error))
+    except ValueError:
+
+        supabase.table("documents").update({
+            "status": "failed"
+        }).eq("id", document_id).execute()
 
         raise HTTPException(
-            status_code=500,
-            detail="PDF upload or processing failed"
+            status_code=400,
+            detail=(
+                "This PDF appears to be blank or contains no readable "
+                "text. Please upload a PDF with readable content."
+            )
         )
+    except Exception as error:
+
+     print("DOCUMENT UPLOAD ERROR:", repr(error))
+
+    raise HTTPException(
+            status_code=500,
+            detail=(
+                "Something went wrong while processing your PDF. "
+                "Please try again."
+            )
+        )
+
+
+# ==========================================
+# 2. GET ALL DOCUMENTS FOR A CHATBOT
+# ==========================================
+
+@router.get("/documents")
+async def get_my_documents(
+    organization_id: str,
+    chatbot_id: str,
+    current_user=Depends(get_current_user),
+    supabase=Depends(get_authenticated_database)
+):
+
+    # Verify organization membership
+    user_id = str(current_user["user"].id)
+
+    membership = (
+        supabase.table("organization_members")
+        .select("id")
+        .eq("organization_id", organization_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    if not membership.data:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not belong to this organization"
+        )
+
+    # Verify chatbot belongs to organization
+    chatbot = (
+        supabase.table("chatbots")
+        .select("id")
+        .eq("id", chatbot_id)
+        .eq("organization_id", organization_id)
+        .execute()
+    )
+
+    if not chatbot.data:
+        raise HTTPException(
+            status_code=404,
+            detail="Chatbot not found in this organization"
+        )
+
+    # Retrieve all documents for this chatbot
+    response = (
+        supabase.table("documents")
+        .select(
+            "id, organization_id, chatbot_id, filename, status, created_at"
+        )
+        .eq("organization_id", organization_id)
+        .eq("chatbot_id", chatbot_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    return {
+        "documents": response.data
+    }

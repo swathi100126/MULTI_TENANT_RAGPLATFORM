@@ -51,56 +51,67 @@ def render_dashboard():
 
         st.write("Organization ID:", selected_organization["id"])
         st.write("Organization Name:", selected_organization["name"])
-        st.write("Industry:", selected_organization.get("industry", "Not specified"))
+        st.write(
+            "Industry:",
+            selected_organization.get("industry", "Not specified")
+        )
 
     else:
-
         st.info("You have not created an organization yet.")
 
-        with st.form(key="create_organization_form"):
+    # Create another organization
+    st.divider()
+    st.subheader("Create New Organization")
 
-            name = st.text_input("Organization Name")
+    with st.form(key="create_organization_form"):
 
-            industry = st.selectbox(
-                "Select Industry",
-                [
-                    "Technology",
-                    "Healthcare",
-                    "Education",
-                    "Finance",
-                    "Real Estate",
-                    "Manufacturing",
-                    "Retail",
-                    "Other"
-                ]
-            )
+        name = st.text_input("Organization Name")
 
-            submitted = st.form_submit_button("Create Organization")
+        industry = st.selectbox(
+            "Select Industry",
+            [
+                "Technology",
+                "Healthcare",
+                "Education",
+                "Finance",
+                "Real Estate",
+                "Manufacturing",
+                "Retail",
+                "Other"
+            ],
+            key="new_organization_industry"
+        )
 
-        if submitted:
+        submitted = st.form_submit_button("Create Organization")
 
-            if not name.strip():
-                st.warning("Please enter an organization name.")
+    if submitted:
 
-            else:
-                try:
-                    response = create_organization(
-                        name.strip(),
-                        industry,
-                        access_token
-                    )
+        if not name.strip():
+            st.warning("Please enter an organization name.")
 
-                    if response.status_code == 200:
+        else:
+            try:
+                response = create_organization(
+                    name.strip(),
+                    industry,
+                    access_token
+                )
 
-                        organization = response.json().get("organization")
+                if response.status_code in (200, 201):
 
+                    organization = response.json().get("organization")
+
+                    st.success("Organization created successfully!")
+
+                    if organization:
                         st.session_state["organization"] = organization
 
-                        st.success("Organization created successfully!")
-                        st.rerun()
+                    st.rerun()
 
-                    else:
-                        st.error(f"Organization creation failed: {response.text}")
+                else:
+                    st.error(
+                        f"Organization creation failed: {response.text}"
+                    )
 
-                except Exception as e:
-                    st.error(f"Connection error: {e}")
+            except Exception as e:
+                st.error(f"Connection error: {e}")

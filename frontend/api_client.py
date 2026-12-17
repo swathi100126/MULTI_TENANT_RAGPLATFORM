@@ -153,3 +153,24 @@ def ask_chatbot(organization_id, chatbot_id, question, access_token):
     )
 
     return response
+def get_my_documents(organization_id, chatbot_id, access_token):
+
+    url = f"{BASE_URL}/documents"
+
+    headers = {
+        "Authorization": f"Bearer {access_token}"
+    }
+
+    params = {
+        "organization_id": organization_id,
+        "chatbot_id": chatbot_id
+    }
+
+    response = requests.get(
+        url,
+        headers=headers,
+        params=params,
+        timeout=30
+    )
+
+    return response

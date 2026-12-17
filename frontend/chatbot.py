@@ -3,15 +3,10 @@ import streamlit as st
 from frontend.api_client import (
     create_chatbot,
     get_my_chatbots,
-    upload_document
-)
-from frontend.api_client import (
-    create_chatbot,
-    get_my_chatbots,
     upload_document,
-    ask_chatbot
+    ask_chatbot,
+    get_my_documents
 )
-
 
 
 def render_chatbot_page():
@@ -27,7 +22,8 @@ def render_chatbot_page():
     access_token = st.session_state["access_token"]
     organization_id = organization["id"]
 
-    # Fetch existing chatbots
+    # 1. FETCH EXISTING CHATBOTS
+
     try:
         response = get_my_chatbots(
             organization_id,
@@ -44,7 +40,8 @@ def render_chatbot_page():
         st.error(f"Connection error: {e}")
         return
 
-    # Create a chatbot
+    # 2. CREATE A CHATBOT
+
     st.subheader("Create Your AI Chatbot")
 
     with st.form("chatbot_form"):
@@ -84,13 +81,12 @@ def render_chatbot_page():
             except Exception as e:
                 st.error(f"Connection error: {e}")
 
-    st.divider()
+    # 3. DISPLAY EXISTING CHATBOTS
 
-    # Display existing chatbots
+    st.divider()
     st.subheader("Your Existing Chatbots")
 
     if not chatbots:
-
         st.info("No chatbots found. Create your first chatbot above.")
         return
 
@@ -114,6 +110,8 @@ def render_chatbot_page():
 
     st.session_state["chatbot"] = selected_chatbot
 
+    chatbot_id = selected_chatbot["id"]
+
     st.success("Chatbot selected successfully!")
 
     st.write("Chatbot Name:", selected_chatbot["name"])
@@ -123,17 +121,21 @@ def render_chatbot_page():
     )
     st.write("Status:", selected_chatbot["status"])
 
-    # PDF upload section
-    st.divider()
+    # 4. UPLOAD PDF DOCUMENT
 
+    st.divider()
     st.subheader("Upload Knowledge Documents")
 
     uploaded_file = st.file_uploader(
         "Upload a PDF document",
-        type=["pdf"]
+        type=["pdf"],
+        key=f"pdf_uploader_{chatbot_id}"
     )
 
-    if st.button("Upload and Process PDF"):
+    if st.button(
+        "Upload and Process PDF",
+        key=f"upload_button_{chatbot_id}"
+    ):
 
         if uploaded_file is None:
             st.warning("Please select a PDF file.")
@@ -146,7 +148,7 @@ def render_chatbot_page():
 
                     response = upload_document(
                         organization_id,
-                        selected_chatbot["id"],
+                        chatbot_id,
                         uploaded_file,
                         access_token
                     )
@@ -158,10 +160,15 @@ def render_chatbot_page():
                     st.success(
                         "PDF uploaded and processed successfully!"
                     )
-
                     st.write("Filename:", result["filename"])
-                    st.write("Chunks created:", result["chunks_created"])
+                    st.write(
+                        "Chunks created:",
+                        result["chunks_created"]
+                    )
                     st.write("Status:", result["status"])
+
+                    st.rerun()
+
                 else:
                     st.error(
                         f"Document upload failed: {response.text}"
@@ -169,41 +176,103 @@ def render_chatbot_page():
 
             except Exception as e:
                 st.error(f"Connection error: {e}")
-    # AI Chat Interface
+
+    # 5. DISPLAY UPLOADED DOCUMENTS
+
+    st.divider()
+    st.subheader("Your Uploaded Documents")
+
+    try:
+        document_response = get_my_documents(
+            organization_id,
+            chatbot_id,
+            access_token
+        )
+
+        if document_response.status_code == 200:
+
+            documents = document_response.json().get(
+                "documents", []
+            )
+
+            if documents:
+
+                st.success(
+                    f"Total uploaded documents: {len(documents)}"
+                )
+
+                for index, document in enumerate(
+                    documents,
+                    start=1
+                ):
+
+                    with st.expander(
+                        f"{index}. {document['filename']}"
+                    ):
+
+                        st.write("Document ID:", document["id"])
+                        st.write("Status:", document["status"])
+
+                        st.write(
+                            "Uploaded at:",
+                            document.get("created_at") or "Not available"
+                        )
+
+            else:
+                st.info(
+                    "No documents uploaded to this chatbot yet."
+                )
+
+        else:
+            st.error(
+                f"Could not load documents: {document_response.text}"
+            )
+
+    except Exception as e:
+        st.error(f"Connection error: {e}")
+
+    # 6. AI CHAT INTERFACE
+
     st.divider()
     st.title("Chat with Your Documents")
 
-    # Keep separate chat history for each chatbot
     if "chat_history" not in st.session_state:
         st.session_state["chat_history"] = {}
 
-    chatbot_id = selected_chatbot["id"]
-
     history = st.session_state["chat_history"].setdefault(
-        chatbot_id, []
+        chatbot_id,
+        []
     )
 
-    # Display previous messages
+    # DISPLAY PREVIOUS MESSAGES
+
     for message in history:
+
         with st.chat_message(message["role"]):
+
             st.markdown(message["content"])
 
             if message.get("sources"):
+
                 with st.expander("View document sources"):
+
                     for index, source in enumerate(
-                        message["sources"], start=1
+                        message["sources"],
+                        start=1
                     ):
+
                         st.write(f"Source {index}")
                         st.write(source["chunk_text"])
 
-    # Accept a new question
+    # ACCEPT A NEW QUESTION
+
     question = st.chat_input(
-        "Ask a question about your uploaded PDF...",
+        "Ask a question about your uploaded PDFs...",
         key=f"chat_input_{chatbot_id}"
     )
 
     if question:
-        # Display and save user question
+
         history.append({
             "role": "user",
             "content": question
@@ -212,9 +281,12 @@ def render_chatbot_page():
         with st.chat_message("user"):
             st.markdown(question)
 
-        # Send question to FastAPI
         with st.chat_message("assistant"):
-            with st.spinner("Searching documents and generating answer..."):
+
+            with st.spinner(
+                "Searching documents and generating answer..."
+            ):
+
                 try:
                     response = ask_chatbot(
                         organization_id,
@@ -224,20 +296,28 @@ def render_chatbot_page():
                     )
 
                     if response.status_code == 200:
+
                         result = response.json()
+
                         answer = result.get(
                             "answer",
                             "No answer received."
                         )
+
                         sources = result.get("sources", [])
 
                         st.markdown(answer)
 
                         if sources:
-                            with st.expander("View document sources"):
+
+                            with st.expander(
+                                "View document sources"
+                            ):
                                 for index, source in enumerate(
-                                    sources, start=1
+                                    sources,
+                                    start=1
                                 ):
+
                                     st.write(f"Source {index}")
                                     st.write(source["chunk_text"])
 
