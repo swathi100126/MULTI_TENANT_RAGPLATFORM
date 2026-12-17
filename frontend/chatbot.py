@@ -5,7 +5,8 @@ from frontend.api_client import (
     get_my_chatbots,
     upload_document,
     ask_chatbot,
-    get_my_documents
+    get_my_documents,
+    delete_document
 )
 
 
@@ -22,7 +23,9 @@ def render_chatbot_page():
     access_token = st.session_state["access_token"]
     organization_id = organization["id"]
 
+    # ==========================================
     # 1. FETCH EXISTING CHATBOTS
+    # ==========================================
 
     try:
         response = get_my_chatbots(
@@ -40,7 +43,9 @@ def render_chatbot_page():
         st.error(f"Connection error: {e}")
         return
 
+    # ==========================================
     # 2. CREATE A CHATBOT
+    # ==========================================
 
     st.subheader("Create Your AI Chatbot")
 
@@ -81,7 +86,9 @@ def render_chatbot_page():
             except Exception as e:
                 st.error(f"Connection error: {e}")
 
+    # ==========================================
     # 3. DISPLAY EXISTING CHATBOTS
+    # ==========================================
 
     st.divider()
     st.subheader("Your Existing Chatbots")
@@ -90,7 +97,9 @@ def render_chatbot_page():
         st.info("No chatbots found. Create your first chatbot above.")
         return
 
-    chatbot_ids = [chatbot["id"] for chatbot in chatbots]
+    chatbot_ids = [
+        chatbot["id"] for chatbot in chatbots
+    ]
 
     selected_chatbot_id = st.selectbox(
         "Select Chatbot",
@@ -115,13 +124,17 @@ def render_chatbot_page():
     st.success("Chatbot selected successfully!")
 
     st.write("Chatbot Name:", selected_chatbot["name"])
+
     st.write(
         "Description:",
         selected_chatbot.get("description") or "Not provided"
     )
+
     st.write("Status:", selected_chatbot["status"])
 
+    # ==========================================
     # 4. UPLOAD PDF DOCUMENT
+    # ==========================================
 
     st.divider()
     st.subheader("Upload Knowledge Documents")
@@ -145,8 +158,7 @@ def render_chatbot_page():
                 with st.spinner(
                     "Uploading and processing your PDF..."
                 ):
-
-                    response = upload_document(
+                        response = upload_document(
                         organization_id,
                         chatbot_id,
                         uploaded_file,
@@ -160,11 +172,14 @@ def render_chatbot_page():
                     st.success(
                         "PDF uploaded and processed successfully!"
                     )
+
                     st.write("Filename:", result["filename"])
+
                     st.write(
                         "Chunks created:",
                         result["chunks_created"]
                     )
+
                     st.write("Status:", result["status"])
 
                     st.rerun()
@@ -177,10 +192,21 @@ def render_chatbot_page():
             except Exception as e:
                 st.error(f"Connection error: {e}")
 
-    # 5. DISPLAY UPLOADED DOCUMENTS
+    # ==========================================
+    # 5. DISPLAY AND DELETE UPLOADED DOCUMENTS
+    # ==========================================
 
     st.divider()
     st.subheader("Your Uploaded Documents")
+
+    # Show deletion success notification
+    if st.session_state.get("document_delete_notice"):
+
+        st.success(
+            st.session_state["document_delete_notice"]
+        )
+
+        st.session_state["document_delete_notice"] = None
 
     try:
         document_response = get_my_documents(
@@ -206,17 +232,118 @@ def render_chatbot_page():
                     start=1
                 ):
 
+                    document_id = document["id"]
+
+                    pending_delete = (
+                        st.session_state.get(
+                            "pending_document_delete"
+                        ) == document_id
+                    )
+
                     with st.expander(
-                        f"{index}. {document['filename']}"
+                        f"{index}. {document['filename']}",
+                        expanded=pending_delete
                     ):
 
-                        st.write("Document ID:", document["id"])
-                        st.write("Status:", document["status"])
+                        st.write(
+                            "Document ID:",
+                            document_id
+                        )
+
+                        st.write(
+                            "Status:",
+                            document["status"]
+                        )
 
                         st.write(
                             "Uploaded at:",
-                            document.get("created_at") or "Not available"
+                            document.get("created_at")
+                            or "Not available"
                         )
+
+                        # Request deletion
+                        if not pending_delete:
+
+                            if st.button(
+                                "Delete Document",
+                                key=f"delete_{document_id}",
+                                type="secondary"
+                            ):
+
+                                st.session_state[
+                                    "pending_document_delete"
+                                ] = document_id
+
+                                st.rerun()
+
+                        # Confirmation before permanent deletion
+                        if pending_delete:
+
+                            st.warning(
+                                f"Are you sure you want to permanently "
+                                f"delete {document['filename']}? "
+                                "This action cannot be undone."
+                            )
+
+                            confirm_col, cancel_col = st.columns(2)
+
+                            with confirm_col:
+                                if st.button(
+                                    "Yes, Delete",
+                                    key=f"confirm_delete_{document_id}",
+                                    type="primary"
+                                ):
+
+                                    try:
+                                        with st.spinner(
+                                            "Deleting document..."
+                                        ):
+
+                                            delete_response = delete_document(
+                                                document_id,
+                                                organization_id,
+                                                chatbot_id,
+                                                access_token
+                                            )
+
+                                        if delete_response.status_code == 200:
+
+                                            st.session_state[
+                                                "pending_document_delete"
+                                            ] = None
+
+                                            st.session_state[
+                                                "document_delete_notice"
+                                            ] = (
+                                                f"{document['filename']} "
+                                                "was deleted successfully."
+                                            )
+
+                                            st.rerun()
+
+                                        else:
+                                            st.error(
+                                                "Deletion failed: "
+                                                f"{delete_response.text}"
+                                            )
+
+                                    except Exception as error:
+                                        st.error(
+                                            f"Connection error: {error}"
+                                        )
+
+                            with cancel_col:
+
+                                if st.button(
+                                    "Cancel",
+                                    key=f"cancel_delete_{document_id}"
+                                ):
+
+                                    st.session_state[
+                                        "pending_document_delete"
+                                    ] = None
+
+                                    st.rerun()
 
             else:
                 st.info(
@@ -225,13 +352,16 @@ def render_chatbot_page():
 
         else:
             st.error(
-                f"Could not load documents: {document_response.text}"
+                f"Could not load documents: "
+                f"{document_response.text}"
             )
 
     except Exception as e:
         st.error(f"Connection error: {e}")
 
+    # ==========================================
     # 6. AI CHAT INTERFACE
+    # ==========================================
 
     st.divider()
     st.title("Chat with Your Documents")
@@ -277,7 +407,6 @@ def render_chatbot_page():
             "role": "user",
             "content": question
         })
-
         with st.chat_message("user"):
             st.markdown(question)
 
@@ -313,6 +442,7 @@ def render_chatbot_page():
                             with st.expander(
                                 "View document sources"
                             ):
+
                                 for index, source in enumerate(
                                     sources,
                                     start=1

@@ -225,3 +225,110 @@ async def get_my_documents(
     return {
         "documents": response.data
     }
+# ==========================================
+# 3. DELETE AN UPLOADED DOCUMENT
+# ==========================================
+
+@router.delete("/documents/{document_id}")
+async def delete_document(
+    document_id: str,
+    organization_id: str,
+    chatbot_id: str,
+    current_user=Depends(get_current_user),
+    supabase=Depends(get_authenticated_database)
+):
+    # 1. Verify organization membership
+    user_id = str(current_user["user"].id)
+
+    membership = (
+        supabase.table("organization_members")
+        .select("id")
+        .eq("organization_id", organization_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    if not membership.data:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not belong to this organization"
+        )
+
+    # 2. Verify chatbot belongs to organization
+    chatbot = (
+        supabase.table("chatbots")
+        .select("id")
+        .eq("id", chatbot_id)
+        .eq("organization_id", organization_id)
+        .execute()
+    )
+
+    if not chatbot.data:
+        raise HTTPException(
+            status_code=404,
+            detail="Chatbot not found in this organization"
+        )
+
+    # 3. Find the document
+    document = (
+        supabase.table("documents")
+        .select("id, storage_path, filename")
+        .eq("id", document_id)
+        .eq("organization_id", organization_id)
+        .eq("chatbot_id", chatbot_id)
+        .execute()
+    )
+
+    if not document.data:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found"
+        )
+
+    document_record = document.data[0]
+    storage_path = document_record["storage_path"]
+
+    try:
+        # 4. Delete original PDF from Supabase Storage
+        supabase.storage.from_(BUCKET_NAME).remove(
+            [storage_path]
+        )
+
+        # 5. Delete document database record
+        # document_chunks are deleted automatically
+        # because of ON DELETE CASCADE.
+        deletion = (
+            supabase.table("documents")
+            .delete()
+            .eq("id", document_id)
+            .eq("organization_id", organization_id)
+            .eq("chatbot_id", chatbot_id)
+            .execute()
+        )
+
+        if not deletion.data:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "PDF was removed from storage, "
+                    "but the database record could not be deleted. "
+                    "Please contact the administrator."
+                )
+            )
+
+        return {
+            "message": "Document deleted successfully",
+            "document_id": document_id,
+            "filename": document_record["filename"]
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print("DOCUMENT DELETE ERROR:", repr(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the document. Please try again."
+        )
